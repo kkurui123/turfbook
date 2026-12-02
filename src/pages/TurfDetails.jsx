@@ -3,6 +3,90 @@ import { useParams, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
+const DAYS_AHEAD = 7;
+
+function toLocalDateString(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getUpcomingDates(days) {
+  const dates = [];
+
+  for (let i = 0; i < days; i += 1) {
+    const date = new Date();
+    date.setDate(date.getDate() + i);
+    dates.push(toLocalDateString(date));
+  }
+
+  return dates;
+}
+
+function normalizeDate(value) {
+  if (!value) return "";
+  const text = String(value);
+  return text.length >= 10 ? text.slice(0, 10) : text;
+}
+
+function formatTime(value) {
+  if (!value) return "";
+  return String(value).slice(0, 5);
+}
+
+function formatDateLabel(dateString) {
+  const date = new Date(`${dateString}T00:00:00`);
+
+  if (Number.isNaN(date.getTime())) return dateString;
+
+  return date.toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  });
+}
+
+function isPastSlot(slot) {
+  const slotDate = normalizeDate(slot.slot_date);
+  const now = new Date();
+  const today = toLocalDateString(now);
+
+  if (!slotDate) return false;
+  if (slotDate < today) return true;
+
+  if (slotDate === today && slot.end_time) {
+    const currentTime = now.toTimeString().slice(0, 5);
+    return formatTime(slot.end_time) <= currentTime;
+  }
+
+  return false;
+}
+
+function groupSlotsByDate(slotList) {
+  const groups = {};
+
+  slotList.forEach((slot) => {
+    const date = normalizeDate(slot.slot_date);
+
+    if (!groups[date]) {
+      groups[date] = [];
+    }
+
+    groups[date].push(slot);
+  });
+
+  return Object.keys(groups)
+    .sort()
+    .map((date) => ({
+      date,
+      slots: groups[date].sort((a, b) =>
+        String(a.start_time).localeCompare(String(b.start_time))
+      )
+    }));
+}
+
 export default function TurfDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -15,9 +99,6 @@ export default function TurfDetails() {
   const [bookingMessage, setBookingMessage] = useState("");
   const [bookingLoading, setBookingLoading] = useState(null);
 
-  const [selectedDate, setSelectedDate] = useState(
-    new Date().toISOString().split("T")[0]
-  );
   const [slots, setSlots] = useState({});
   const [loadingSlots, setLoadingSlots] = useState(false);
 
@@ -41,24 +122,55 @@ export default function TurfDetails() {
     loadTurf();
   }, [id]);
 
-  async function loadSlots(courtId) {
+  async function loadCourtSlots(courtId) {
+    const dates = getUpcomingDates(DAYS_AHEAD);
+
+    const results = await Promise.all(
+      dates.map(async (date) => {
+        try {
+          const data = await apiRequest(
+            `/api/slots?turf_id=${id}&court_id=${courtId}&date=${date}`
+          );
+          return data.slots || [];
+        } catch (err) {
+          return [];
+        }
+      })
+    );
+
+    const allSlots = results.flat().filter((slot) => !isPastSlot(slot));
+
+    const uniqueSlots = Array.from(
+      new Map(allSlots.map((slot) => [slot.id, slot])).values()
+    );
+
+    return uniqueSlots;
+  }
+
+  async function loadAllSlots(courtList) {
+    if (!courtList || courtList.length === 0) return;
+
     try {
       setLoadingSlots(true);
 
-      const data = await apiRequest(
-        `/api/slots?turf_id=${id}&court_id=${courtId}&date=${selectedDate}`
+      const entries = await Promise.all(
+        courtList.map(async (court) => [
+          court.id,
+          await loadCourtSlots(court.id)
+        ])
       );
 
-      setSlots((prev) => ({
-        ...prev,
-        [courtId]: data.slots || []
-      }));
+      setSlots(Object.fromEntries(entries));
     } catch (err) {
       setBookingMessage(err.message);
     } finally {
       setLoadingSlots(false);
     }
   }
+
+  useEffect(() => {
+    loadAllSlots(courts);
+  }, [courts]);
 
   async function bookSlot(courtId, slotId) {
     if (!user) {
@@ -68,6 +180,7 @@ export default function TurfDetails() {
 
     try {
       setBookingLoading(slotId);
+      setBookingMessage("");
 
       const bookingData = await apiRequest(`/api/courts/${courtId}/book`, {
         method: "POST",
@@ -89,6 +202,7 @@ export default function TurfDetails() {
     } catch (err) {
       setBookingMessage(err.message);
       setBookingLoading(null);
+      loadAllSlots(courts);
     }
   }
 
@@ -173,11 +287,7 @@ export default function TurfDetails() {
         )}
 
         {sportTypes.length > 0 && (
-          <div
-            style={{
-              marginTop: "15px"
-            }}
-          >
+          <div style={{ marginTop: "15px" }}>
             <strong>Sports:</strong>
             <div
               style={{
@@ -206,11 +316,7 @@ export default function TurfDetails() {
         )}
 
         {amenities.length > 0 && (
-          <div
-            style={{
-              marginTop: "15px"
-            }}
-          >
+          <div style={{ marginTop: "15px" }}>
             <strong>Amenities:</strong>
             <div
               style={{
@@ -275,8 +381,8 @@ export default function TurfDetails() {
           style={{
             marginTop: "20px",
             padding: "15px",
-            background: "#e8f5e9",
-            color: "#2e7d32",
+            background: "#fdecea",
+            color: "#c62828",
             borderRadius: "8px",
             fontWeight: "bold"
           }}
@@ -306,6 +412,7 @@ export default function TurfDetails() {
         >
           {courts.map((court) => {
             const courtSlots = slots[court.id] || [];
+            const groupedSlots = groupSlotsByDate(courtSlots);
 
             return (
               <div
@@ -317,11 +424,7 @@ export default function TurfDetails() {
                   boxShadow: "0 2px 8px rgba(0, 0, 0, 0.1)"
                 }}
               >
-                <h3
-                  style={{
-                    margin: "0 0 5px"
-                  }}
-                >
+                <h3 style={{ margin: "0 0 5px" }}>
                   {court.court_name || court.name}
                 </h3>
 
@@ -335,139 +438,125 @@ export default function TurfDetails() {
                   {court.capacity ? ` | Capacity: ${court.capacity}` : ""}
                 </p>
 
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "10px",
-                    alignItems: "center",
-                    marginBottom: "15px"
-                  }}
-                >
-                  <input
-                    type="date"
-                    value={selectedDate}
-                    onChange={(event) => setSelectedDate(event.target.value)}
-                    style={{
-                      padding: "10px",
-                      border: "1px solid #dddddd",
-                      borderRadius: "8px",
-                      fontSize: "15px"
-                    }}
-                  />
-
-                  <button
-                    onClick={() => loadSlots(court.id)}
-                    style={{
-                      padding: "10px 18px",
-                      background: "#1e88e5",
-                      color: "#ffffff",
-                      border: "none",
-                      borderRadius: "8px",
-                      fontSize: "15px",
-                      cursor: "pointer"
-                    }}
-                  >
-                    {loadingSlots ? "Loading..." : "Load Slots"}
-                  </button>
-                </div>
-
-                {courtSlots.length === 0 ? (
-                  <p
-                    style={{
-                      color: "#777777"
-                    }}
-                  >
-                    No slots for this date. Click Load Slots.
+                {loadingSlots && courtSlots.length === 0 ? (
+                  <p style={{ color: "#777777" }}>Loading slots...</p>
+                ) : groupedSlots.length === 0 ? (
+                  <p style={{ color: "#777777" }}>
+                    No upcoming slots listed for this court.
                   </p>
                 ) : (
                   <div
                     style={{
                       display: "flex",
                       flexDirection: "column",
-                      gap: "12px"
+                      gap: "18px"
                     }}
                   >
-                    {courtSlots.map((slot) => (
-                      <div
-                        key={slot.id}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: "15px",
-                          padding: "15px",
-                          border: "1px solid #eeeeee",
-                          borderRadius: "10px",
-                          background: slot.is_booked ? "#f5f5f5" : "#ffffff"
-                        }}
-                      >
-                        <div>
-                          <p
-                            style={{
-                              margin: "0 0 5px",
-                              fontWeight: "bold",
-                              fontSize: "16px"
-                            }}
-                          >
-                            📅 {slot.slot_date}
-                          </p>
-
-                          <p
-                            style={{
-                              margin: "0 0 5px",
-                              fontSize: "15px",
-                              color: "#444444"
-                            }}
-                          >
-                            ⏰ {slot.start_time} - {slot.end_time}
-                          </p>
-
-                          <p
-                            style={{
-                              margin: "0 0 5px",
-                              fontSize: "16px",
-                              fontWeight: "bold",
-                              color: "#1e88e5"
-                            }}
-                          >
-                            KES {slot.price}
-                          </p>
-
-                          <p
-                            style={{
-                              margin: 0,
-                              fontSize: "14px",
-                              fontWeight: "bold",
-                              color: slot.is_booked ? "#c62828" : "#2e7d32"
-                            }}
-                          >
-                            {slot.is_booked ? "🔒 Booked" : "✅ Available"}
-                          </p>
-                        </div>
-
-                        <button
-                          disabled={slot.is_booked || bookingLoading === slot.id}
-                          onClick={() => bookSlot(court.id, slot.id)}
+                    {groupedSlots.map((group) => (
+                      <div key={group.date}>
+                        <h4
                           style={{
-                            padding: "12px 22px",
-                            background: slot.is_booked ? "#cccccc" : "#4CAF50",
-                            color: "#ffffff",
-                            border: "none",
-                            borderRadius: "8px",
-                            fontSize: "16px",
-                            fontWeight: "bold",
-                            cursor:
-                              slot.is_booked || bookingLoading === slot.id
-                                ? "not-allowed"
-                                : "pointer"
+                            margin: "0 0 10px",
+                            color: "#1a1a1a"
                           }}
                         >
-                          {slot.is_booked
-                            ? "🔒 Booked"
-                            : bookingLoading === slot.id
-                            ? "Booking..."
-                            : "📅 Book Now"}
-                        </button>
+                          📅 {formatDateLabel(group.date)}
+                        </h4>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "10px"
+                          }}
+                        >
+                          {group.slots.map((slot) => (
+                            <div
+                              key={slot.id}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: "15px",
+                                padding: "14px",
+                                border: "1px solid #eeeeee",
+                                borderRadius: "10px",
+                                background: slot.is_booked
+                                  ? "#f5f5f5"
+                                  : "#ffffff"
+                              }}
+                            >
+                              <div>
+                                <p
+                                  style={{
+                                    margin: "0 0 5px",
+                                    fontSize: "15px",
+                                    fontWeight: "bold",
+                                    color: "#444444"
+                                  }}
+                                >
+                                  ⏰ {formatTime(slot.start_time)} -{" "}
+                                  {formatTime(slot.end_time)}
+                                </p>
+
+                                <p
+                                  style={{
+                                    margin: "0 0 5px",
+                                    fontSize: "16px",
+                                    fontWeight: "bold",
+                                    color: "#1e88e5"
+                                  }}
+                                >
+                                  KES {slot.price}
+                                </p>
+
+                                <p
+                                  style={{
+                                    margin: 0,
+                                    fontSize: "14px",
+                                    fontWeight: "bold",
+                                    color: slot.is_booked
+                                      ? "#c62828"
+                                      : "#2e7d32"
+                                  }}
+                                >
+                                  {slot.is_booked
+                                    ? "🔒 Booked"
+                                    : "✅ Available"}
+                                </p>
+                              </div>
+
+                              <button
+                                disabled={
+                                  slot.is_booked || bookingLoading === slot.id
+                                }
+                                onClick={() => bookSlot(court.id, slot.id)}
+                                style={{
+                                  padding: "12px 22px",
+                                  background: slot.is_booked
+                                    ? "#cccccc"
+                                    : "#4CAF50",
+                                  color: "#ffffff",
+                                  border: "none",
+                                  borderRadius: "8px",
+                                  fontSize: "16px",
+                                  fontWeight: "bold",
+                                  cursor:
+                                    slot.is_booked ||
+                                    bookingLoading === slot.id
+                                      ? "not-allowed"
+                                      : "pointer"
+                                }}
+                              >
+                                {slot.is_booked
+                                  ? "🔒 Booked"
+                                  : bookingLoading === slot.id
+                                  ? "Booking..."
+                                  : "📅 Book Now"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>
