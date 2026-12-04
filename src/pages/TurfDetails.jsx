@@ -3,7 +3,9 @@ import { useParams, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
-const DAYS_AHEAD = 7;
+
+const DAYS_AHEAD = 30;
+
 
 function toLocalDateString(date) {
   const year = date.getFullYear();
@@ -12,17 +14,6 @@ function toLocalDateString(date) {
   return `${year}-${month}-${day}`;
 }
 
-function getUpcomingDates(days) {
-  const dates = [];
-
-  for (let i = 0; i < days; i += 1) {
-    const date = new Date();
-    date.setDate(date.getDate() + i);
-    dates.push(toLocalDateString(date));
-  }
-
-  return dates;
-}
 
 function normalizeDate(value) {
   if (!value) return "";
@@ -30,15 +21,19 @@ function normalizeDate(value) {
   return text.length >= 10 ? text.slice(0, 10) : text;
 }
 
+
 function formatTime(value) {
   if (!value) return "";
   return String(value).slice(0, 5);
 }
 
+
 function formatDateLabel(dateString) {
   const date = new Date(`${dateString}T00:00:00`);
 
+
   if (Number.isNaN(date.getTime())) return dateString;
+
 
   return date.toLocaleDateString(undefined, {
     weekday: "long",
@@ -48,34 +43,43 @@ function formatDateLabel(dateString) {
   });
 }
 
+
 function isPastSlot(slot) {
   const slotDate = normalizeDate(slot.slot_date);
   const now = new Date();
   const today = toLocalDateString(now);
 
+
   if (!slotDate) return false;
   if (slotDate < today) return true;
+
 
   if (slotDate === today && slot.end_time) {
     const currentTime = now.toTimeString().slice(0, 5);
     return formatTime(slot.end_time) <= currentTime;
   }
 
+
   return false;
 }
+
 
 function groupSlotsByDate(slotList) {
   const groups = {};
 
+
   slotList.forEach((slot) => {
     const date = normalizeDate(slot.slot_date);
+
 
     if (!groups[date]) {
       groups[date] = [];
     }
 
+
     groups[date].push(slot);
   });
+
 
   return Object.keys(groups)
     .sort()
@@ -87,10 +91,12 @@ function groupSlotsByDate(slotList) {
     }));
 }
 
+
 export default function TurfDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+
 
   const [turf, setTurf] = useState(null);
   const [courts, setCourts] = useState([]);
@@ -99,16 +105,20 @@ export default function TurfDetails() {
   const [bookingMessage, setBookingMessage] = useState("");
   const [bookingLoading, setBookingLoading] = useState(null);
 
+
   const [slots, setSlots] = useState({});
   const [loadingSlots, setLoadingSlots] = useState(false);
+
 
   useEffect(() => {
     async function loadTurf() {
       try {
         const data = await apiRequest(`/api/turfs/${id}`);
 
+
         const turfData = data.turf || data;
         setTurf(turfData);
+
 
         const courtList = data.courts || turfData.courts || [];
         setCourts(Array.isArray(courtList) ? courtList : []);
@@ -119,39 +129,33 @@ export default function TurfDetails() {
       }
     }
 
+
     loadTurf();
   }, [id]);
 
+
   async function loadCourtSlots(courtId) {
-    const dates = getUpcomingDates(DAYS_AHEAD);
+    try {
+      const data = await apiRequest(
+        `/api/slots/upcoming?turf_id=${id}&court_id=${courtId}&days=${DAYS_AHEAD}`
+      );
 
-    const results = await Promise.all(
-      dates.map(async (date) => {
-        try {
-          const data = await apiRequest(
-            `/api/slots?turf_id=${id}&court_id=${courtId}&date=${date}`
-          );
-          return data.slots || [];
-        } catch (err) {
-          return [];
-        }
-      })
-    );
 
-    const allSlots = results.flat().filter((slot) => !isPastSlot(slot));
-
-    const uniqueSlots = Array.from(
-      new Map(allSlots.map((slot) => [slot.id, slot])).values()
-    );
-
-    return uniqueSlots;
+      return (data.slots || []).filter((slot) => !isPastSlot(slot));
+    } catch (err) {
+      setBookingMessage(err.message);
+      return [];
+    }
   }
+
 
   async function loadAllSlots(courtList) {
     if (!courtList || courtList.length === 0) return;
 
+
     try {
       setLoadingSlots(true);
+
 
       const entries = await Promise.all(
         courtList.map(async (court) => [
@@ -159,6 +163,7 @@ export default function TurfDetails() {
           await loadCourtSlots(court.id)
         ])
       );
+
 
       setSlots(Object.fromEntries(entries));
     } catch (err) {
@@ -168,9 +173,11 @@ export default function TurfDetails() {
     }
   }
 
+
   useEffect(() => {
     loadAllSlots(courts);
   }, [courts]);
+
 
   async function bookSlot(courtId, slotId) {
     if (!user) {
@@ -178,9 +185,11 @@ export default function TurfDetails() {
       return;
     }
 
+
     try {
       setBookingLoading(slotId);
       setBookingMessage("");
+
 
       const bookingData = await apiRequest(`/api/courts/${courtId}/book`, {
         method: "POST",
@@ -189,7 +198,9 @@ export default function TurfDetails() {
         })
       });
 
+
       const booking = bookingData.booking || bookingData;
+
 
       const paymentData = await apiRequest(
         `/api/payments/initialize/${booking.id}`,
@@ -197,6 +208,7 @@ export default function TurfDetails() {
           method: "POST"
         }
       );
+
 
       window.location.href = paymentData.authorization_url;
     } catch (err) {
@@ -206,23 +218,28 @@ export default function TurfDetails() {
     }
   }
 
+
   if (loading) {
     return <p className="loading">Loading turf...</p>;
   }
+
 
   if (error) {
     return <p className="error">{error}</p>;
   }
 
+
   if (!turf) {
     return <p>Turf not found.</p>;
   }
+
 
   const photos = Array.isArray(turf.photos) ? turf.photos : [];
   const mainPhoto =
     photos[0] || "https://via.placeholder.com/900x400?text=Turf";
   const sportTypes = Array.isArray(turf.sport_types) ? turf.sport_types : [];
   const amenities = Array.isArray(turf.amenities) ? turf.amenities : [];
+
 
   return (
     <div
@@ -244,6 +261,7 @@ export default function TurfDetails() {
         }}
       />
 
+
       <div
         style={{
           marginTop: "20px",
@@ -262,6 +280,7 @@ export default function TurfDetails() {
           {turf.name}
         </h1>
 
+
         <p
           style={{
             margin: "0 0 10px",
@@ -274,6 +293,7 @@ export default function TurfDetails() {
           {turf.city ? `, ${turf.city}` : ""}
         </p>
 
+
         {turf.description && (
           <p
             style={{
@@ -285,6 +305,7 @@ export default function TurfDetails() {
             {turf.description}
           </p>
         )}
+
 
         {sportTypes.length > 0 && (
           <div style={{ marginTop: "15px" }}>
@@ -315,6 +336,7 @@ export default function TurfDetails() {
           </div>
         )}
 
+
         {amenities.length > 0 && (
           <div style={{ marginTop: "15px" }}>
             <strong>Amenities:</strong>
@@ -344,6 +366,7 @@ export default function TurfDetails() {
           </div>
         )}
 
+
         {turf.rules && (
           <div
             style={{
@@ -365,6 +388,7 @@ export default function TurfDetails() {
           </div>
         )}
 
+
         <p
           style={{
             marginTop: "15px",
@@ -375,6 +399,7 @@ export default function TurfDetails() {
           Status: {turf.status}
         </p>
       </div>
+
 
       {bookingMessage && (
         <div
@@ -391,6 +416,7 @@ export default function TurfDetails() {
         </div>
       )}
 
+
       <h2
         style={{
           marginTop: "35px",
@@ -399,6 +425,7 @@ export default function TurfDetails() {
       >
         Courts & Bookings
       </h2>
+
 
       {courts.length === 0 ? (
         <p>No courts have been added for this turf yet.</p>
@@ -414,6 +441,7 @@ export default function TurfDetails() {
             const courtSlots = slots[court.id] || [];
             const groupedSlots = groupSlotsByDate(courtSlots);
 
+
             return (
               <div
                 key={court.id}
@@ -428,6 +456,7 @@ export default function TurfDetails() {
                   {court.court_name || court.name}
                 </h3>
 
+
                 <p
                   style={{
                     margin: "0 0 15px",
@@ -437,6 +466,7 @@ export default function TurfDetails() {
                   {court.sport_type}
                   {court.capacity ? ` | Capacity: ${court.capacity}` : ""}
                 </p>
+
 
                 {loadingSlots && courtSlots.length === 0 ? (
                   <p style={{ color: "#777777" }}>Loading slots...</p>
@@ -462,6 +492,7 @@ export default function TurfDetails() {
                         >
                           📅 {formatDateLabel(group.date)}
                         </h4>
+
 
                         <div
                           style={{
@@ -499,6 +530,7 @@ export default function TurfDetails() {
                                   {formatTime(slot.end_time)}
                                 </p>
 
+
                                 <p
                                   style={{
                                     margin: "0 0 5px",
@@ -509,6 +541,7 @@ export default function TurfDetails() {
                                 >
                                   KES {slot.price}
                                 </p>
+
 
                                 <p
                                   style={{
@@ -525,6 +558,7 @@ export default function TurfDetails() {
                                     : "✅ Available"}
                                 </p>
                               </div>
+
 
                               <button
                                 disabled={
