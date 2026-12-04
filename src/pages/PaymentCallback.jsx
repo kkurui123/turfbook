@@ -4,7 +4,7 @@ import { apiRequest } from "../api.js";
 
 export default function PaymentCallback() {
   const [searchParams] = useSearchParams();
-  const reference = searchParams.get("reference");
+  const reference = searchParams.get("reference") || searchParams.get("trxref");
 
   const [message, setMessage] = useState("Verifying payment...");
   const [loading, setLoading] = useState(true);
@@ -13,13 +13,17 @@ export default function PaymentCallback() {
   useEffect(() => {
     async function verifyPayment() {
       try {
-        const data = await apiRequest(`/api/payments/verify/${reference}`);
+        const data = await apiRequest(
+          `/api/payments/verify/${encodeURIComponent(reference)}`
+        );
 
         setSuccess(true);
         setMessage(data.message || "Payment successful");
       } catch (err) {
         setSuccess(false);
-        setMessage(err.message);
+        setMessage(
+          `${err.message}. If money was deducted from your account, your booking will be confirmed shortly. Please check My Bookings.`
+        );
       } finally {
         setLoading(false);
       }
@@ -50,34 +54,57 @@ export default function PaymentCallback() {
           ? "Please wait..."
           : success
           ? "✅ Payment Successful"
-          : "❌ Payment Failed"}
+          : "⚠️ Payment Not Confirmed"}
       </h2>
 
       <p
         style={{
           fontSize: "16px",
-          color: "#444444"
+          color: "#444444",
+          lineHeight: "1.5"
         }}
       >
         {message}
       </p>
 
       {!loading && (
-        <Link
-          to="/"
+        <div
           style={{
-            display: "inline-block",
-            marginTop: "20px",
-            padding: "12px 22px",
-            background: "#1e88e5",
-            color: "#ffffff",
-            textDecoration: "none",
-            borderRadius: "8px",
-            fontWeight: "bold"
+            display: "flex",
+            gap: "10px",
+            justifyContent: "center",
+            flexWrap: "wrap",
+            marginTop: "20px"
           }}
         >
-          Back to Home
-        </Link>
+          <Link
+            to="/my-bookings"
+            style={{
+              padding: "12px 22px",
+              background: "#0b7a3b",
+              color: "#ffffff",
+              textDecoration: "none",
+              borderRadius: "8px",
+              fontWeight: "bold"
+            }}
+          >
+            My Bookings
+          </Link>
+
+          <Link
+            to="/"
+            style={{
+              padding: "12px 22px",
+              background: "#1e88e5",
+              color: "#ffffff",
+              textDecoration: "none",
+              borderRadius: "8px",
+              fontWeight: "bold"
+            }}
+          >
+            Back to Home
+          </Link>
+        </div>
       )}
     </div>
   );
