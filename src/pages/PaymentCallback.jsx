@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { apiRequest } from "../api.js";
 
+
 export default function PaymentCallback() {
   const [searchParams] = useSearchParams();
   const reference = searchParams.get("reference") || searchParams.get("trxref");
 
+
   const [message, setMessage] = useState("Verifying payment...");
   const [loading, setLoading] = useState(true);
   const [success, setSuccess] = useState(false);
+
 
   useEffect(() => {
     async function verifyPayment() {
@@ -17,10 +20,24 @@ export default function PaymentCallback() {
           `/api/payments/verify/${encodeURIComponent(reference)}`
         );
 
+
         setSuccess(true);
         setMessage(data.message || "Payment successful");
       } catch (err) {
         setSuccess(false);
+
+
+        // Release the slot since payment was not confirmed
+        try {
+          await apiRequest(
+            `/api/payments/cancel-reference/${encodeURIComponent(reference)}`,
+            { method: "POST" }
+          );
+        } catch (cancelErr) {
+          console.error("Cancel booking failed:", cancelErr);
+        }
+
+
         setMessage(
           `${err.message}. If money was deducted from your account, your booking will be confirmed shortly. Please check My Bookings.`
         );
@@ -29,6 +46,7 @@ export default function PaymentCallback() {
       }
     }
 
+
     if (reference) {
       verifyPayment();
     } else {
@@ -36,6 +54,7 @@ export default function PaymentCallback() {
       setLoading(false);
     }
   }, [reference]);
+
 
   return (
     <div
@@ -57,6 +76,7 @@ export default function PaymentCallback() {
           : "⚠️ Payment Not Confirmed"}
       </h2>
 
+
       <p
         style={{
           fontSize: "16px",
@@ -66,6 +86,7 @@ export default function PaymentCallback() {
       >
         {message}
       </p>
+
 
       {!loading && (
         <div
@@ -90,6 +111,7 @@ export default function PaymentCallback() {
           >
             My Bookings
           </Link>
+
 
           <Link
             to="/"
